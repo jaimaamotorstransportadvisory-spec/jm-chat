@@ -52,14 +52,49 @@
     </div>
   </section>
 
+  <!-- Chat list -->
+  <section id="home" class="screen hidden">
+    <header class="topbar">
+      <img src="icons/icon-192.png" alt="" class="top-logo">
+      <div class="top-title"><strong>JM Chat</strong><small id="home-sub">Jai Maa Motors</small></div>
+      <button id="home-menu-btn" class="icon-btn" type="button" title="Menu">⋮</button>
+    </header>
+    <div id="home-menu" class="menu hidden">
+      <div id="me-line2" class="menu-me"></div>
+      <button id="btn-newgroup" class="hidden" type="button">➕ New group</button>
+      <button id="btn-staff2" type="button">Staff list</button>
+      <button id="btn-install2" type="button">Install app on phone</button>
+      <button id="btn-notify2" type="button">Turn on notifications</button>
+      <button class="logout" type="button">Logout</button>
+    </div>
+    <div id="share-bar" class="share-bar hidden"><span id="share-text"></span><button id="share-cancel" type="button">Cancel</button></div>
+    <input id="home-search" class="home-search" placeholder="Search name or group">
+    <main id="room-list" class="room-list"></main>
+  </section>
+
+  <!-- New group -->
+  <section id="newgroup" class="screen hidden">
+    <header class="topbar">
+      <button id="ng-back" class="icon-btn" type="button">←</button>
+      <div class="top-title"><strong>New group</strong><small>Choose members</small></div>
+    </header>
+    <main class="staff-list">
+      <input id="ng-name" class="home-search" placeholder="Group name, e.g. Seat Work Team">
+      <div id="ng-members"></div>
+      <button id="ng-create" class="primary" type="button">Create group</button>
+    </main>
+  </section>
+
   <!-- Main chat -->
   <section id="chat" class="screen hidden">
     <header class="topbar">
-      <img src="icons/icon-192.png" alt="" class="top-logo">
+      <button id="room-back" class="icon-btn" type="button" title="All chats">←</button>
+      <div class="avatar" id="room-avatar">G</div>
       <div class="top-title">
-        <strong>Jai Maa Motors Group</strong>
+        <strong id="room-title">Group</strong>
         <small id="top-sub">connecting…</small>
       </div>
+      <button id="btn-call" class="icon-btn" type="button" title="Call">📞</button>
       <button id="btn-tagged" class="icon-btn" type="button" title="Messages where I am tagged">@<span id="tag-count" class="badge hidden">0</span></button>
       <button id="btn-menu" class="icon-btn" type="button" title="Menu">⋮</button>
     </header>

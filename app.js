@@ -1,4 +1,4 @@
-/* JM Team Chat: group chat with @tags and file sharing. */
+/* JM Team Chat: groups, personal chats, @tags, file sharing. */
 (() => {
   "use strict";
   const cfg = window.JM_CONFIG || {};
@@ -6,6 +6,7 @@
   const EMAIL_DOMAIN = "staff.jmchat.app";
   const BUCKET = "chat-files";
   const PAGE = 300;
+  const MAIN_ROOM = "group";
 
   if (!cfg.SUPABASE_URL || cfg.SUPABASE_URL.startsWith("PASTE")) {
     document.body.innerHTML = '<p style="padding:24px;font-family:sans-serif">Setup not finished: fill config.js with the Supabase project URL and anon key.</p>';
@@ -16,14 +17,19 @@
   });
 
   // ---------- state ----------
-  let me = null;               // my profile row
-  let people = new Map();      // id -> profile
-  let messages = [];           // sorted oldest -> newest
+  let me = null;                 // my profile row
+  let people = new Map();        // id -> profile
+  let rooms = new Map();         // id -> room row
+  let msgs = new Map();          // room id -> messages (oldest -> newest)
+  let loadedRooms = new Set();   // rooms whose full history is loaded
+  let current = null;            // open room id
   let onlyTagged = false;
-  let pendingFile = null;      // {file, previewUrl}
+  let pendingFile = null;        // {file, previewUrl}
+  let pendingShare = null;       // {file, text} sent from SEAT WORK
   let channel = null;
-  const urlCache = new Map();  // file_path -> signed url
+  const urlCache = new Map();
   const readSent = new Set(JSON.parse(localStorage.getItem("jm_read") || "[]"));
+  const inFrame = window.parent !== window;
 
   // ---------- helpers ----------
   const show = id => {
@@ -34,7 +40,7 @@
     const el = $("toast"); el.textContent = t; el.classList.remove("hidden");
     clearTimeout(toast._t); toast._t = setTimeout(() => el.classList.add("hidden"), ms);
   };
-  const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const cleanPhone = p => (p || "").replace(/\D/g, "").slice(-10);
   const phoneEmail = p => `${cleanPhone(p)}@${EMAIL_DOMAIN}`;
   const fmtTime = d => new Date(d).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -44,8 +50,17 @@
     if (x.toDateString() === y.toDateString()) return "Yesterday";
     return x.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
   };
+  const fmtShort = d => new Date(d).toDateString() === new Date().toDateString() ? fmtTime(d) : new Date(d).toLocaleDateString([], { day: "numeric", month: "short" });
   const fmtSize = n => n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
   const nameOf = id => people.get(id)?.name || "Unknown";
+  const initials = n => (n || "?").split(/\s+/).map(w => w[0]).join("").slice(0, 2).toUpperCase();
+  const dmId = (a, b) => "dm:" + [a, b].sort().join(":");
+  const dmOther = r => (r.members || []).find(x => x !== me.id);
+  const roomName = r => r.kind === "dm" ? nameOf(dmOther(r)) : r.name;
+  const roomMembers = r => (r.members && r.members.length) ? r.members.filter(id => people.get(id)?.approved) : [...people.values()].filter(p => p.approved).map(p => p.id);
+  const list = id => { if (!msgs.has(id)) msgs.set(id, []); return msgs.get(id); };
+  const isTagged = m => me && (m.mentions || []).includes(me.id);
+  const unreadOf = id => list(id).filter(m => !m._tmp && m.sender_id !== me.id && !readSent.has(m.id));
 
   // ---------- auth screen ----------
   let mode = "login";
@@ -99,67 +114,172 @@
     const { data: { session } } = await sb.auth.getSession();
     if (!session) { show("auth"); return; }
     const { data, error } = await sb.from("profiles").select("*").eq("id", session.user.id).maybeSingle();
-    if (error) { // probably offline: use cached view
+    if (error) {
       const cache = JSON.parse(localStorage.getItem("jm_cache") || "null");
-      if (cache && cache.me) { me = cache.me; people = new Map(cache.people.map(p => [p.id, p])); messages = cache.messages; show("chat"); render(); setOnline(false); return; }
+      if (cache && cache.me) {
+        me = cache.me; people = new Map(cache.people.map(p => [p.id, p])); rooms = new Map(cache.rooms.map(r => [r.id, r]));
+        msgs = new Map(Object.entries(cache.msgs)); show("home"); renderHome(); setOnline(false); return;
+      }
       show("auth"); $("auth-msg").textContent = "Cannot connect. Check internet."; return;
     }
     if (!data) { await sb.auth.signOut(); show("auth"); setMode("signup"); $("auth-msg").textContent = "Account not complete. Please sign up again with your name."; return; }
     me = data;
     if (!me.approved) { show("pending"); return; }
-    await startChat();
+    await start();
   }
 
-  // ---------- chat ----------
+  // ---------- data ----------
   async function loadPeople() {
     const { data } = await sb.from("profiles").select("*").order("name");
     if (data) people = new Map(data.map(p => [p.id, p]));
   }
-  async function startChat() {
-    show("chat");
-    $("me-line").textContent = `${me.name} (${me.phone})${me.role === "admin" ? " · Owner" : ""}`;
-    await loadPeople();
-    const { data, error } = await sb.from("messages").select("*").eq("room", "group")
-      .order("created_at", { ascending: false }).limit(PAGE);
-    if (!error) messages = data.reverse();
-    render(true);
+  async function loadRooms() {
+    const { data } = await sb.from("rooms").select("*").order("created_at");
+    if (data) rooms = new Map(data.map(r => [r.id, r]));
+  }
+  async function loadRecent() {
+    const { data } = await sb.from("messages").select("*").order("id", { ascending: false }).limit(800);
+    if (!data) return;
+    for (const m of data.reverse()) { const l = list(m.room); if (!l.some(x => x.id === m.id)) l.push(m); }
+  }
+  async function loadRoom(id) {
+    if (loadedRooms.has(id)) return;
+    const { data, error } = await sb.from("messages").select("*").eq("room", id).order("id", { ascending: false }).limit(PAGE);
+    if (error) return;
+    const tmp = list(id).filter(m => m._tmp);
+    msgs.set(id, data.reverse().concat(tmp));
+    loadedRooms.add(id);
+  }
+
+  async function start() {
+    const isAdmin = me.role === "admin";
+    for (const id of ["me-line", "me-line2"]) $(id).textContent = `${me.name} (${me.phone})${isAdmin ? " · Owner" : ""}`;
+    $("btn-newgroup").classList.toggle("hidden", !isAdmin);
+    await Promise.all([loadPeople(), loadRooms()]);
+    await loadRecent();
+    show("home"); renderHome();
     subscribe();
     flushOutbox();
     askNotifyOnce();
+    if (inFrame) parent.postMessage({ type: "jmReady" }, "*");
   }
 
   function subscribe() {
     if (channel) sb.removeChannel(channel);
-    channel = sb.channel("group-room")
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages", filter: "room=eq.group" }, ({ new: m }) => {
-        if (messages.some(x => x.id === m.id)) return;
-        // replace my optimistic copy if present
-        const i = messages.findIndex(x => x._tmp && x.sender_id === m.sender_id && x.body === m.body && x.file_name == m.file_name);
-        if (i >= 0) messages.splice(i, 1);
-        messages.push(m);
-        render(true);
+    channel = sb.channel("jm-all")
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, ({ new: m }) => {
+        const l = list(m.room);
+        if (l.some(x => x.id === m.id)) return;
+        const i = l.findIndex(x => x._tmp && x.sender_id === m.sender_id && x.body === m.body && (x.file_name || null) === (m.file_name || null));
+        if (i >= 0) l.splice(i, 1);
+        l.push(m);
+        if (!rooms.has(m.room)) loadRooms().then(refresh); else refresh();
         if (m.sender_id !== me.id) notify(m);
       })
-      .on("postgres_changes", { event: "*", schema: "public", table: "profiles" }, async () => { await loadPeople(); render(); })
-      .subscribe(status => {
-        $("top-sub").textContent = status === "SUBSCRIBED" ? `${[...people.values()].filter(p => p.approved).length} members` : "connecting…";
-        if (status === "SUBSCRIBED") catchUp();
-      });
+      .on("postgres_changes", { event: "*", schema: "public", table: "rooms" }, async () => { await loadRooms(); refresh(); })
+      .on("postgres_changes", { event: "*", schema: "public", table: "profiles" }, async () => { await loadPeople(); refresh(); })
+      .subscribe(status => { if (status === "SUBSCRIBED") catchUp(); });
+  }
+  function refresh() {
+    if (current && !$("chat").classList.contains("hidden")) render(); else renderHome();
+    saveCache();
   }
 
-  // After reconnecting, fetch anything missed.
   async function catchUp() {
-    const last = messages.filter(m => !m._tmp).at(-1);
-    if (!last) return;
-    const { data } = await sb.from("messages").select("*").eq("room", "group").gt("id", last.id).order("id");
+    let last = 0;
+    for (const l of msgs.values()) for (const m of l) if (!m._tmp && m.id > last) last = m.id;
+    const { data } = await sb.from("messages").select("*").gt("id", last).order("id");
     if (data && data.length) {
-      for (const m of data) if (!messages.some(x => x.id === m.id)) messages.push(m);
-      render(true);
+      for (const m of data) { const l = list(m.room); if (!l.some(x => x.id === m.id)) l.push(m); }
+      refresh();
     }
   }
 
-  function isTagged(m) { return me && (m.mentions || []).includes(me.id); }
+  // ---------- chat list ----------
+  function roomEntries() {
+    const out = [];
+    for (const r of rooms.values()) {
+      if (r.kind === "dm") continue;
+      out.push({ id: r.id, name: r.name, kind: "group", room: r });
+    }
+    for (const p of people.values()) {
+      if (!p.approved || p.id === me.id) continue;
+      const id = dmId(me.id, p.id);
+      out.push({ id, name: p.name, kind: "dm", person: p, room: rooms.get(id) });
+    }
+    // Owner also sees personal chats between other staff (for the record).
+    if (me.role === "admin") for (const r of rooms.values()) {
+      if (r.kind === "dm" && !r.members.includes(me.id)) out.push({ id: r.id, name: r.members.map(nameOf).join(" ↔ "), kind: "spy", room: r });
+    }
+    for (const e of out) { const l = list(e.id); e.last = l[l.length - 1]; }
+    return out.sort((a, b) => (b.last ? new Date(b.last.created_at) : 0) - (a.last ? new Date(a.last.created_at) : 0) || a.name.localeCompare(b.name));
+  }
 
+  function renderHome() {
+    if (!me) return;
+    const q = $("home-search").value.trim().toLowerCase();
+    const entries = roomEntries().filter(e => !q || e.name.toLowerCase().includes(q));
+    const row = e => {
+      const un = unreadOf(e.id), tagged = un.some(isTagged);
+      const prev = e.last ? `${e.last.sender_id === me.id ? "You: " : e.kind !== "dm" ? esc(nameOf(e.last.sender_id).split(" ")[0]) + ": " : ""}${e.last.file_name ? "📎 " : ""}${esc(e.last.body || e.last.file_name || "")}` : (e.kind === "dm" ? "Tap to chat" : "No messages yet");
+      return `<div class="room-row" data-id="${esc(e.id)}" data-kind="${e.kind}" data-person="${e.person ? e.person.id : ""}">
+        <div class="avatar" style="${e.kind === "dm" ? "background:#dfe9e4" : ""}">${e.kind === "dm" ? esc(initials(e.name)) : "👥"}</div>
+        <div class="info"><b>${esc(e.name)}</b><small>${prev}</small></div>
+        <div class="side">${e.last ? fmtShort(e.last.created_at) : ""}${un.length ? `<br><span class="unread${tagged ? " tag" : ""}">${tagged ? "@ " : ""}${un.length}</span>` : ""}</div></div>`;
+    };
+    const active = entries.filter(e => e.last || e.kind === "group");
+    const rest = entries.filter(e => !e.last && e.kind === "dm");
+    const spy = active.filter(e => e.kind === "spy");
+    const main = active.filter(e => e.kind !== "spy");
+    $("room-list").innerHTML =
+      main.map(row).join("") +
+      (rest.length ? `<div class="list-head">Staff: start a personal chat</div>` + rest.map(row).join("") : "") +
+      (spy.length ? `<div class="list-head">Owner view: staff personal chats</div>` + spy.map(row).join("") : "") ||
+      '<p class="empty">No chats yet.</p>';
+    const total = [...msgs.keys()].reduce((n, id) => n + unreadOf(id).length, 0);
+    $("home-sub").textContent = total ? `${total} unread` : "Jai Maa Motors";
+  }
+  $("home-search").oninput = renderHome;
+  $("room-list").onclick = e => {
+    const r = e.target.closest(".room-row"); if (!r) return;
+    openRoom(r.dataset.id, r.dataset.person || null);
+  };
+
+  async function ensureDm(personId) {
+    const id = dmId(me.id, personId);
+    if (rooms.has(id)) return id;
+    const row = { id, name: "dm", kind: "dm", members: [me.id, personId].sort(), created_by: me.id };
+    const { error } = await sb.from("rooms").upsert(row, { onConflict: "id", ignoreDuplicates: true });
+    if (error) { toast("Could not start chat: " + error.message); return null; }
+    rooms.set(id, row);
+    return id;
+  }
+
+  async function openRoom(id, personId) {
+    if (personId && !rooms.has(id)) { id = await ensureDm(personId); if (!id) return; }
+    current = id; onlyTagged = false; $("filter-bar").classList.add("hidden");
+    const r = rooms.get(id);
+    const name = r ? roomName(r) : "Chat";
+    $("room-title").textContent = r && r.kind === "dm" && !r.members.includes(me.id) ? r.members.map(nameOf).join(" ↔ ") : name;
+    $("room-avatar").textContent = r && r.kind === "dm" ? initials(name) : "👥";
+    $("top-sub").textContent = r && r.kind === "dm" ? (people.get(dmOther(r))?.phone || "") : `${roomMembers(r || {}).length} members`;
+    const canWrite = !r || r.kind !== "dm" || r.members.includes(me.id);
+    $("composer").classList.toggle("hidden", !canWrite);
+    show("chat");
+    render(true);
+    await loadRoom(id);
+    render(true);
+    if (pendingShare) {
+      pendingFile = { file: pendingShare.file, previewUrl: null };
+      showFilePreview();
+      if (pendingShare.text) text.value = pendingShare.text + " ";
+      pendingShare = null; $("share-bar").classList.add("hidden");
+      text.focus();
+    }
+  }
+  $("room-back").onclick = () => { current = null; show("home"); renderHome(); };
+
+  // ---------- render messages ----------
   function bodyHtml(m) {
     let html = esc(m.body || "");
     const ids = [...(m.mentions || [])].sort((a, b) => nameOf(b).length - nameOf(a).length);
@@ -169,35 +289,36 @@
     }
     return html.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
   }
-
   function fileHtml(m) {
-    if (!m.file_path && !m._localUrl) return "";
+    if (!m.file_path && !m._localUrl && !m.file_name) return "";
     const isImg = (m.file_type || "").startsWith("image/");
-    if (isImg) return `<img class="photo" data-path="${esc(m.file_path || "")}" src="${m._localUrl || ""}" alt="photo">`;
+    if (isImg && (m.file_path || m._localUrl)) return `<img class="photo" data-path="${esc(m.file_path || "")}" src="${m._localUrl || ""}" alt="photo">`;
     const icon = /pdf/.test(m.file_type) ? "📕" : /sheet|excel|csv/.test(m.file_type) ? "📗" : /word|document/.test(m.file_type) ? "📘" : "📄";
     return `<a class="file-card" data-path="${esc(m.file_path || "")}" href="#" data-name="${esc(m.file_name)}"><span class="ficon">${icon}</span><span><b>${esc(m.file_name)}</b><small>${fmtSize(m.file_size || 0)} · tap to open</small></span></a>`;
   }
-
   function render(scroll) {
+    if (!current) return;
     const box = $("messages");
     const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
-    const list = onlyTagged ? messages.filter(isTagged) : messages;
+    const all = list(current);
+    const shown = onlyTagged ? all.filter(isTagged) : all;
+    const r = rooms.get(current);
+    const group = !r || r.kind !== "dm" || !r.members.includes(me.id);
     let html = "", lastDay = "";
-    for (const m of list) {
+    for (const m of shown) {
       const day = fmtDay(m.created_at);
       if (day !== lastDay) { html += `<div class="day">${day}</div>`; lastDay = day; }
       const mine = m.sender_id === me.id;
       const cls = ["bubble", mine ? "me" : "", !mine && isTagged(m) ? "tagged" : "", m._tmp ? "sending" : "", m._failed ? "failed" : ""].join(" ");
       const status = m._failed ? "not sent, will retry" : m._tmp ? "sending…" : fmtTime(m.created_at);
-      html += `<div class="${cls}" data-id="${m.id}">${mine ? "" : `<div class="who">${esc(nameOf(m.sender_id))}</div>`}${fileHtml(m)}${m.body ? `<div>${bodyHtml(m)}</div>` : ""}<div class="meta">${status}</div></div>`;
+      html += `<div class="${cls}" data-id="${m.id}">${mine || !group ? "" : `<div class="who">${esc(nameOf(m.sender_id))}</div>`}${fileHtml(m)}${m.body ? `<div>${bodyHtml(m)}</div>` : ""}<div class="meta">${status}</div></div>`;
     }
-    box.innerHTML = html || `<p class="empty">${onlyTagged ? "Nobody has tagged you yet." : "No messages yet. Say hello!"}</p>`;
+    box.innerHTML = html || `<p class="empty">${onlyTagged ? "Nobody has tagged you here yet." : "No messages yet. Say hello!"}</p>`;
     loadImages();
     if (scroll || atBottom) box.scrollTop = box.scrollHeight;
-    const tagCount = messages.filter(m => isTagged(m) && !readSent.has(m.id)).length;
+    const tagCount = all.filter(m => isTagged(m) && !readSent.has(m.id)).length;
     $("tag-count").textContent = tagCount;
     $("tag-count").classList.toggle("hidden", tagCount === 0);
-    saveCache();
     markRead();
   }
 
@@ -216,7 +337,6 @@
       if (u) img.src = u;
     }
   }
-
   $("messages").onclick = async e => {
     const img = e.target.closest("img.photo");
     if (img && img.src) { $("viewer").querySelector("img").src = img.src; $("viewer").classList.remove("hidden"); return; }
@@ -224,24 +344,26 @@
     if (card && card.dataset.path) {
       e.preventDefault();
       const u = await signedUrl(card.dataset.path);
-      if (u) window.open(u, "_blank"); else toast("Could not open file. Check internet.");
+      if (!u) { toast("Could not open file. Check internet."); return; }
+      if (inFrame) parent.postMessage({ type: "jmOpenUrl", url: u }, "*"); else window.open(u, "_blank");
     }
   };
   $("viewer").onclick = () => $("viewer").classList.add("hidden");
 
-  // ---------- read tracking (for the owner's report) ----------
+  // ---------- read tracking ----------
   let readTimer = null;
   function markRead() {
     clearTimeout(readTimer);
     readTimer = setTimeout(async () => {
-      if (document.hidden || !me || !navigator.onLine) return;
-      const rows = messages.filter(m => !m._tmp && m.sender_id !== me.id && !readSent.has(m.id))
-        .map(m => ({ message_id: m.id, user_id: me.id }));
+      if (document.hidden || !me || !current || !navigator.onLine || $("chat").classList.contains("hidden")) return;
+      const r = rooms.get(current);
+      if (r && r.kind === "dm" && !r.members.includes(me.id)) return; // owner viewing others' chat: don't mark
+      const rows = unreadOf(current).map(m => ({ message_id: m.id, user_id: me.id }));
       if (!rows.length) return;
       const { error } = await sb.from("message_reads").upsert(rows, { onConflict: "message_id,user_id", ignoreDuplicates: true });
       if (!error) {
-        rows.forEach(r => readSent.add(r.message_id));
-        localStorage.setItem("jm_read", JSON.stringify([...readSent].slice(-2000)));
+        rows.forEach(x => readSent.add(x.message_id));
+        localStorage.setItem("jm_read", JSON.stringify([...readSent].slice(-5000)));
         $("tag-count").classList.add("hidden");
       }
     }, 800);
@@ -251,37 +373,29 @@
   // ---------- offline cache + outbox ----------
   function saveCache() {
     try {
-      localStorage.setItem("jm_cache", JSON.stringify({
-        me, people: [...people.values()],
-        messages: messages.filter(m => !m._tmp).slice(-PAGE)
-      }));
-    } catch { /* storage full: ignore */ }
+      const m = {}; for (const [k, v] of msgs) m[k] = v.filter(x => !x._tmp).slice(-100);
+      localStorage.setItem("jm_cache", JSON.stringify({ me, people: [...people.values()], rooms: [...rooms.values()], msgs: m }));
+    } catch { /* storage full */ }
   }
   const outbox = () => JSON.parse(localStorage.getItem("jm_outbox") || "[]");
   const setOutbox = o => localStorage.setItem("jm_outbox", JSON.stringify(o));
-
   function setOnline(on) {
     $("offline-bar").classList.toggle("hidden", on);
     if (on) { flushOutbox(); catchUp(); }
   }
   addEventListener("online", () => setOnline(true));
   addEventListener("offline", () => setOnline(false));
-
   let flushing = false;
   async function flushOutbox() {
     if (flushing || !navigator.onLine || !me) return;
     flushing = true;
     let box = outbox();
     while (box.length) {
-      const item = box[0];
-      const { error } = await sb.from("messages").insert(item.row);
+      const { error } = await sb.from("messages").insert(box[0].row);
       if (error) break;
       box.shift(); setOutbox(box);
-      const t = messages.find(m => m._key === item.key);
-      if (t) t._failed = false;
     }
     flushing = false;
-    render();
   }
 
   // ---------- composer ----------
@@ -304,23 +418,23 @@
     }
     if (e.key === "Enter" && !e.shiftKey && matchMedia("(pointer:fine)").matches) { e.preventDefault(); $("composer").requestSubmit(); }
   });
-
   function mentionSearch() {
     const box = $("mention-box");
     const upto = text.value.slice(0, text.selectionStart);
     const m = upto.match(/(?:^|\s)@([^\s@]{0,20}(?: [^\s@]{0,20})?)$/);
     if (!m) { box.classList.add("hidden"); return; }
     const q = m[1].toLowerCase();
-    const list = [...people.values()].filter(p => p.approved && p.id !== me.id && p.name.toLowerCase().includes(q)).slice(0, 8);
-    if (!list.length) { box.classList.add("hidden"); return; }
-    box.innerHTML = list.map((p, i) => `<button type="button" class="${i ? "" : "sel"}" data-id="${p.id}"><b>${esc(p.name)}</b> <small>${esc(p.phone)}</small></button>`).join("");
+    const members = roomMembers(rooms.get(current) || {});
+    const cands = members.map(id => people.get(id)).filter(p => p && p.id !== me.id && p.name.toLowerCase().includes(q)).slice(0, 8);
+    if (!cands.length) { box.classList.add("hidden"); return; }
+    box.innerHTML = cands.map((p, i) => `<button type="button" class="${i ? "" : "sel"}" data-id="${p.id}"><b>${esc(p.name)}</b> <small>${esc(p.phone)}</small></button>`).join("");
     box.classList.remove("hidden");
     box.onclick = e => {
       const b = e.target.closest("button"); if (!b) return;
       const p = people.get(b.dataset.id);
-      const start = upto.length - m[1].length - 1;
-      text.value = text.value.slice(0, start) + "@" + p.name + " " + text.value.slice(text.selectionStart);
-      const pos = start + p.name.length + 2;
+      const startAt = upto.length - m[1].length - 1;
+      text.value = text.value.slice(0, startAt) + "@" + p.name + " " + text.value.slice(text.selectionStart);
+      const pos = startAt + p.name.length + 2;
       text.focus(); text.setSelectionRange(pos, pos);
       box.classList.add("hidden");
     };
@@ -332,14 +446,16 @@
     if (f.size > 50 * 1048576) { toast("File too big. Max 50 MB."); return; }
     const file = f.type.startsWith("image/") && f.type !== "image/gif" ? await shrinkImage(f) : f;
     pendingFile = { file, previewUrl: file.type.startsWith("image/") ? URL.createObjectURL(file) : null };
-    const pv = $("file-preview");
+    showFilePreview();
+  };
+  function showFilePreview() {
+    const pv = $("file-preview"), file = pendingFile.file;
     pv.innerHTML = `${pendingFile.previewUrl ? `<img src="${pendingFile.previewUrl}">` : "📄"}<span>${esc(file.name)} · ${fmtSize(file.size)}</span><button type="button" title="Remove">✕</button>`;
     pv.classList.remove("hidden");
     pv.querySelector("button").onclick = clearFile;
-  };
+  }
   function clearFile() { pendingFile = null; $("file-preview").classList.add("hidden"); }
 
-  // Photos are resized to save free storage space (about 200-400 KB each).
   function shrinkImage(file) {
     return new Promise(resolve => {
       const img = new Image();
@@ -360,18 +476,19 @@
 
   $("composer").onsubmit = async e => {
     e.preventDefault();
+    const room = current;
     const body = text.value.trim();
-    if (!body && !pendingFile) return;
-    const mentions = [...people.values()].filter(p => p.approved && body.includes("@" + p.name)).map(p => p.id);
+    if (!room || (!body && !pendingFile)) return;
+    const mentions = roomMembers(rooms.get(room) || {}).map(id => people.get(id)).filter(p => p && body.includes("@" + p.name)).map(p => p.id);
     const key = Date.now() + "-" + Math.random().toString(36).slice(2);
     const f = pendingFile;
-    const tmp = { id: "tmp" + key, _tmp: true, _key: key, sender_id: me.id, body, mentions, created_at: new Date().toISOString(),
+    const tmp = { id: "tmp" + key, _tmp: true, _key: key, room, sender_id: me.id, body, mentions, created_at: new Date().toISOString(),
       file_name: f?.file.name || null, file_type: f?.file.type || null, file_size: f?.file.size || null, _localUrl: f?.previewUrl };
-    messages.push(tmp);
+    list(room).push(tmp);
     text.value = ""; text.style.height = "auto"; clearFile(); $("mention-box").classList.add("hidden");
     render(true);
 
-    const row = { room: "group", sender_id: me.id, body, mentions };
+    const row = { room, sender_id: me.id, body, mentions };
     if (f) {
       if (!navigator.onLine) { tmp._failed = true; render(); toast("Files need internet. Try again when online."); return; }
       const safe = f.file.name.replace(/[^\w.\-]+/g, "_").slice(-80);
@@ -379,22 +496,28 @@
       const { error } = await sb.storage.from(BUCKET).upload(path, f.file, { contentType: f.file.type || "application/octet-stream" });
       if (error) { tmp._failed = true; render(); toast("Upload failed: " + error.message); return; }
       Object.assign(row, { file_path: path, file_name: f.file.name, file_type: f.file.type || "application/octet-stream", file_size: f.file.size });
+      tmp.file_path = path;
     }
     if (!navigator.onLine) { tmp._failed = true; setOutbox([...outbox(), { key, row }]); render(); return; }
     const { error } = await sb.from("messages").insert(row);
-    if (error) { tmp._failed = true; setOutbox([...outbox(), { key, row }]); render(); }
+    if (error) { tmp._failed = true; setOutbox([...outbox(), { key, row }]); render(); toast("Not sent: " + error.message); }
   };
 
   // ---------- tagged filter ----------
   $("btn-tagged").onclick = () => { onlyTagged = !onlyTagged; $("filter-bar").classList.toggle("hidden", !onlyTagged); render(true); };
   $("filter-clear").onclick = () => { onlyTagged = false; $("filter-bar").classList.add("hidden"); render(true); };
+  $("btn-call").classList.add("hidden"); // calls arrive in the next update
 
-  // ---------- menu ----------
+  // ---------- menus ----------
   $("btn-menu").onclick = e => { e.stopPropagation(); $("menu").classList.toggle("hidden"); };
-  document.addEventListener("click", e => { if (!e.target.closest("#menu")) $("menu").classList.add("hidden"); });
+  $("home-menu-btn").onclick = e => { e.stopPropagation(); $("home-menu").classList.toggle("hidden"); };
+  document.addEventListener("click", e => { if (!e.target.closest(".menu")) { $("menu").classList.add("hidden"); $("home-menu").classList.add("hidden"); } });
 
-  $("btn-staff").onclick = () => { show("staff"); renderStaff(); };
-  $("staff-back").onclick = () => { show("chat"); render(true); };
+  let staffBack = "home";
+  const openStaff = from => { staffBack = from; show("staff"); renderStaff(); };
+  $("btn-staff").onclick = () => openStaff("chat");
+  $("btn-staff2").onclick = () => openStaff("home");
+  $("staff-back").onclick = () => { show(staffBack); staffBack === "chat" ? render(true) : renderHome(); };
   async function renderStaff() {
     await loadPeople();
     const isAdmin = me.role === "admin";
@@ -417,27 +540,51 @@
     renderStaff();
   };
 
+  // ---------- new group (owner) ----------
+  $("btn-newgroup").onclick = () => {
+    $("ng-name").value = "";
+    $("ng-members").innerHTML = [...people.values()].filter(p => p.approved && p.id !== me.id)
+      .map(p => `<label class="ng-row"><input type="checkbox" value="${p.id}"> <span><b>${esc(p.name)}</b> <small>${esc(p.phone)}</small></span></label>`).join("") || "<p class='muted'>Approve staff first.</p>";
+    show("newgroup");
+  };
+  $("ng-back").onclick = () => { show("home"); renderHome(); };
+  $("ng-create").onclick = async () => {
+    const name = $("ng-name").value.trim();
+    const members = [...document.querySelectorAll("#ng-members input:checked")].map(i => i.value);
+    if (name.length < 2) { toast("Enter a group name."); return; }
+    if (!members.length) { toast("Choose at least one member."); return; }
+    const id = "g:" + Date.now().toString(36);
+    const { error } = await sb.from("rooms").insert({ id, name, kind: "group", members: [me.id, ...members], created_by: me.id });
+    if (error) { toast(error.message); return; }
+    await loadRooms();
+    openRoom(id);
+  };
+
   // ---------- install ----------
   let installEvt = null;
   addEventListener("beforeinstallprompt", e => { e.preventDefault(); installEvt = e; $("install-now").classList.remove("hidden"); });
-  $("btn-install").onclick = () => show("install");
-  $("install-back").onclick = () => { show("chat"); render(true); };
+  $("btn-install").onclick = $("btn-install2").onclick = () => show("install");
+  $("install-back").onclick = () => { show("home"); renderHome(); };
   $("install-now").onclick = async () => { if (installEvt) { installEvt.prompt(); installEvt = null; $("install-now").classList.add("hidden"); } };
+  if (inFrame) { $("btn-install").classList.add("hidden"); $("btn-install2").classList.add("hidden"); }
 
-  // ---------- notifications (while the app is open or in background) ----------
+  // ---------- notifications ----------
   function askNotifyOnce() {
-    if (!("Notification" in window)) { $("btn-notify").classList.add("hidden"); return; }
-    if (Notification.permission === "granted") $("btn-notify").classList.add("hidden");
+    const hide = !("Notification" in window) || Notification.permission === "granted" || inFrame;
+    $("btn-notify").classList.toggle("hidden", hide); $("btn-notify2").classList.toggle("hidden", hide);
   }
-  $("btn-notify").onclick = async () => {
+  $("btn-notify").onclick = $("btn-notify2").onclick = async () => {
     if (!("Notification" in window)) { toast("Install the app first (menu > Install app)."); return; }
     const r = await Notification.requestPermission();
     toast(r === "granted" ? "Notifications on" : "Notifications blocked. Allow them in phone settings.");
     askNotifyOnce();
   };
   async function notify(m) {
+    if (inFrame) parent.postMessage({ type: "jmUnread", count: [...msgs.keys()].reduce((n, id) => n + unreadOf(id).length, 0) }, "*");
     if (!document.hidden || !("Notification" in window) || Notification.permission !== "granted") return;
-    const title = isTagged(m) ? `${nameOf(m.sender_id)} tagged you` : nameOf(m.sender_id);
+    const r = rooms.get(m.room);
+    const where = r && r.kind !== "dm" ? ` · ${r.name}` : "";
+    const title = isTagged(m) ? `${nameOf(m.sender_id)} tagged you${where}` : nameOf(m.sender_id) + where;
     const body = m.body || (m.file_name ? "📎 " + m.file_name : "");
     try {
       const reg = await navigator.serviceWorker?.getRegistration();
@@ -446,10 +593,29 @@
     } catch { /* ignore */ }
   }
 
+  // ---------- share from SEAT WORK ----------
+  // SEAT WORK sends {type:'jmShare', name, base64, mime, text} with postMessage.
+  addEventListener("message", e => {
+    const okOrigin = /(^https:\/\/[\w.-]+\.googleusercontent\.com$)|(^https:\/\/script\.google\.com$)/.test(e.origin);
+    const d = e.data;
+    if (!okOrigin || !d || d.type !== "jmShare" || !d.base64) return;
+    try {
+      const bin = atob(d.base64), arr = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      const file = new File([arr], d.name || "file.pdf", { type: d.mime || "application/pdf" });
+      pendingShare = { file, text: d.text || "" };
+      $("share-text").textContent = `📎 ${file.name}: kis chat mein bhejna hai? Neeche chuno.`;
+      $("share-bar").classList.remove("hidden");
+      current = null; show(me && me.approved ? "home" : $("auth").classList.contains("hidden") ? "pending" : "auth");
+      if (me) renderHome();
+    } catch (err) { toast("Could not read file from SEAT WORK"); }
+  });
+  $("share-cancel").onclick = () => { pendingShare = null; $("share-bar").classList.add("hidden"); };
+
   // ---------- boot ----------
-  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+  if ("serviceWorker" in navigator && !inFrame) navigator.serviceWorker.register("sw.js").catch(() => {});
   if (!navigator.onLine) $("offline-bar").classList.remove("hidden");
   setMode("login");
-  sb.auth.onAuthStateChange((evt) => { if (evt === "SIGNED_OUT") show("auth"); });
+  sb.auth.onAuthStateChange(evt => { if (evt === "SIGNED_OUT") show("auth"); });
   afterLogin();
 })();

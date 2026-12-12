@@ -84,3 +84,21 @@ button { font: inherit; cursor: pointer; }
 .viewer img { max-width: 100%; max-height: 100%; }
 .viewer-close { position: absolute; top: max(12px, env(safe-area-inset-top)); right: 12px; background: none; border: 0; color: #fff; font-size: 28px; }
 .toast { position: fixed; left: 50%; bottom: 90px; transform: translateX(-50%); background: #323232; color: #fff; padding: 10px 16px; border-radius: 8px; z-index: 60; font-size: 14px; max-width: 90%; }
+
+/* Chat list */
+.avatar { width: 38px; height: 38px; border-radius: 50%; background: var(--yellow); color: var(--green); display: flex; align-items: center; justify-content: center; font-weight: 800; flex: none; }
+.home-search { display: block; width: calc(100% - 20px); margin: 10px; padding: 10px 14px; border: 1px solid #ddd; border-radius: 20px; font-size: 16px; }
+.room-list { flex: 1; overflow-y: auto; background: #fff; }
+.room-row { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid #f0f0f0; cursor: pointer; }
+.room-row:active { background: #f3f3f3; }
+.room-row .info { flex: 1; min-width: 0; }
+.room-row .info b { display: block; }
+.room-row .info small { display: block; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.room-row .side { text-align: right; font-size: 12px; color: var(--muted); }
+.unread { display: inline-block; background: #25a244; color: #fff; border-radius: 10px; padding: 1px 7px; font-size: 12px; font-weight: 700; margin-top: 4px; }
+.unread.tag { background: var(--yellow); color: #000; }
+.list-head { padding: 8px 14px; font-size: 12px; font-weight: 700; color: var(--muted); background: #f7f7f7; text-transform: uppercase; }
+.share-bar { background: var(--tag); padding: 10px 12px; font-size: 14px; display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.share-bar button { border: 0; background: var(--green); color: #fff; border-radius: 6px; padding: 4px 10px; }
+.ng-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid #eee; }
+.ng-row input { width: 20px; height: 20px; }
