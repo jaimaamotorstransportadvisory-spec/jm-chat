@@ -1,6 +1,6 @@
 // Caches the app shell so it opens fast and works with weak internet.
-const CACHE = "jm-chat-v4";
-const SHELL = ["./", "index.html", "style.css?v=4", "app.js?v=4", "config.js?v=4", "vendor/supabase.js",
+const CACHE = "jm-chat-v5";
+const SHELL = ["./", "index.html", "style.css?v=5", "app.js?v=5", "config.js?v=5", "calls.js?v=5", "vendor/supabase.js",
   "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

@@ -164,6 +164,7 @@
     askNotifyOnce();
     if (inFrame) parent.postMessage({ type: "jmReady" }, "*");
     window.jmCheckShare();
+    if (window.JMCalls) JMCalls.init(coreApi());
   }
 
   function subscribe() {
@@ -267,6 +268,7 @@
     $("top-sub").textContent = r && r.kind === "dm" ? (people.get(dmOther(r))?.phone || "") : `${roomMembers(r || {}).length} members`;
     const canWrite = !r || r.kind !== "dm" || r.members.includes(me.id);
     $("composer").classList.toggle("hidden", !canWrite);
+    $("btn-call").classList.toggle("hidden", !canWrite || !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) || (inFrame && !inApp));
     show("chat");
     render(true);
     await loadRoom(id);
@@ -508,12 +510,36 @@
   // ---------- tagged filter ----------
   $("btn-tagged").onclick = () => { onlyTagged = !onlyTagged; $("filter-bar").classList.toggle("hidden", !onlyTagged); render(true); };
   $("filter-clear").onclick = () => { onlyTagged = false; $("filter-bar").classList.add("hidden"); render(true); };
-  $("btn-call").classList.add("hidden"); // calls arrive in the next update
+  // ---------- calls ----------
+  $("btn-call").onclick = e => {
+    e.stopPropagation();
+    let m = $("call-menu");
+    if (!m) {
+      m = document.createElement("div"); m.id = "call-menu"; m.className = "menu";
+      m.innerHTML = '<button type="button" data-v="0">📞 Voice call</button><button type="button" data-v="1">📹 Video call</button>';
+      document.body.appendChild(m);
+      m.onclick = ev => { const b = ev.target.closest("button"); if (!b) return; m.classList.add("hidden"); window.JMCalls && JMCalls.start(current, b.dataset.v === "1"); };
+    }
+    m.classList.toggle("hidden");
+  };
+  function coreApi() {
+    return {
+      sb, me: () => me, nameOf, toast,
+      membersOf: id => roomMembers(rooms.get(id) || {}),
+      roomTitle: id => { const r = rooms.get(id); return r ? roomName(r) : "Call"; },
+      isGroup: id => { const r = rooms.get(id); return !r || r.kind !== "dm"; },
+      postSystem: (room, body) => sb.from("messages").insert({ room, sender_id: me.id, body, mentions: [] }).then(() => {}),
+      notifyCall: p => {
+        if (!document.hidden || !("Notification" in window) || Notification.permission !== "granted") return;
+        try { new Notification((p.video ? "📹 " : "📞 ") + nameOf(p.from) + " call kar rahe hain", { icon: "icons/icon-192.png", requireInteraction: true }); } catch { }
+      }
+    };
+  }
 
   // ---------- menus ----------
   $("btn-menu").onclick = e => { e.stopPropagation(); $("menu").classList.toggle("hidden"); };
   $("home-menu-btn").onclick = e => { e.stopPropagation(); $("home-menu").classList.toggle("hidden"); };
-  document.addEventListener("click", e => { if (!e.target.closest(".menu")) { $("menu").classList.add("hidden"); $("home-menu").classList.add("hidden"); } });
+  document.addEventListener("click", e => { if (!e.target.closest(".menu")) { $("menu").classList.add("hidden"); $("home-menu").classList.add("hidden"); const cm = $("call-menu"); if (cm) cm.classList.add("hidden"); } });
 
   let staffBack = "home";
   const openStaff = from => { staffBack = from; show("staff"); renderStaff(); };
