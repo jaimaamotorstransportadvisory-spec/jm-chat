@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>JM Team Chat</title>
+  <meta name="theme-color" content="#0b3d2e">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="JM Chat">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Login / sign up -->
+  <section id="auth" class="screen hidden">
+    <div class="auth-card">
+      <img src="icons/icon-192.png" alt="" class="auth-logo">
+      <h1>JM Team Chat</h1>
+      <p class="muted">Jai Maa Motors staff only</p>
+      <div class="tabs">
+        <button id="tab-login" class="tab active" type="button">Login</button>
+        <button id="tab-signup" class="tab" type="button">New staff</button>
+      </div>
+      <form id="auth-form" autocomplete="on">
+        <label id="name-row" class="hidden">Full name
+          <input id="f-name" type="text" autocomplete="name" placeholder="e.g. Ramesh Kumar">
+        </label>
+        <label>Mobile number
+          <input id="f-phone" type="tel" inputmode="numeric" autocomplete="tel" placeholder="10 digit number" required>
+        </label>
+        <label>Password
+          <input id="f-pass" type="password" autocomplete="current-password" placeholder="at least 6 characters" required minlength="6">
+        </label>
+        <button id="auth-submit" class="primary" type="submit">Login</button>
+        <p id="auth-msg" class="msg"></p>
+      </form>
+    </div>
+  </section>
+
+  <!-- Waiting for owner approval -->
+  <section id="pending" class="screen hidden">
+    <div class="auth-card">
+      <img src="icons/icon-192.png" alt="" class="auth-logo">
+      <h2>Waiting for approval</h2>
+      <p>Your account is made. The owner must approve you before you can see the group.</p>
+      <button id="pending-refresh" class="primary" type="button">Check again</button>
+      <button class="link logout" type="button">Logout</button>
+    </div>
+  </section>
+
+  <!-- Main chat -->
+  <section id="chat" class="screen hidden">
+    <header class="topbar">
+      <img src="icons/icon-192.png" alt="" class="top-logo">
+      <div class="top-title">
+        <strong>Jai Maa Motors Group</strong>
+        <small id="top-sub">connecting…</small>
+      </div>
+      <button id="btn-tagged" class="icon-btn" type="button" title="Messages where I am tagged">@<span id="tag-count" class="badge hidden">0</span></button>
+      <button id="btn-menu" class="icon-btn" type="button" title="Menu">⋮</button>
+    </header>
+    <div id="menu" class="menu hidden">
+      <div id="me-line" class="menu-me"></div>
+      <button id="btn-staff" type="button">Staff list</button>
+      <button id="btn-install" type="button">Install app on phone</button>
+      <button id="btn-notify" type="button">Turn on notifications</button>
+      <button class="logout" type="button">Logout</button>
+    </div>
+    <div id="filter-bar" class="filter-bar hidden">Showing only messages where you are tagged <button id="filter-clear" type="button">Show all</button></div>
+    <div id="offline-bar" class="offline-bar hidden">No internet. Messages will send when it comes back.</div>
+    <main id="messages" class="messages"></main>
+    <div id="mention-box" class="mention-box hidden"></div>
+    <div id="file-preview" class="file-preview hidden"></div>
+    <form id="composer" class="composer">
+      <label class="icon-btn attach" title="Attach photo, PDF or file">📎
+        <input id="file-input" type="file" hidden>
+      </label>
+      <textarea id="text" rows="1" placeholder="Message… type @ to tag someone"></textarea>
+      <button id="send" class="send" type="submit" title="Send">➤</button>
+    </form>
+  </section>
+
+  <!-- Staff list / approvals -->
+  <section id="staff" class="screen hidden">
+    <header class="topbar">
+      <button id="staff-back" class="icon-btn" type="button">←</button>
+      <div class="top-title"><strong>Staff</strong><small>Owner can approve new staff here</small></div>
+    </header>
+    <main id="staff-list" class="staff-list"></main>
+  </section>
+
+  <!-- Install help -->
+  <section id="install" class="screen hidden">
+    <header class="topbar">
+      <button id="install-back" class="icon-btn" type="button">←</button>
+      <div class="top-title"><strong>Install on your phone</strong></div>
+    </header>
+    <main class="help">
+      <button id="install-now" class="primary hidden" type="button">Install now</button>
+      <h3>Android (Chrome)</h3>
+      <ol><li>Open this link in <b>Chrome</b>.</li><li>Tap <b>⋮</b> (top right).</li><li>Tap <b>Add to Home screen</b> or <b>Install app</b>.</li></ol>
+      <h3>iPhone (Safari)</h3>
+      <ol><li>Open this link in <b>Safari</b>.</li><li>Tap the <b>Share</b> button (square with arrow).</li><li>Tap <b>Add to Home Screen</b>, then <b>Add</b>.</li><li>Open JM Chat from the home screen icon.</li></ol>
+    </main>
+  </section>
+
+  <div id="viewer" class="viewer hidden"><img alt=""><button type="button" class="viewer-close">✕</button></div>
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="vendor/supabase.js"></script>
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
