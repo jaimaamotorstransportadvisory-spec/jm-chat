@@ -110,6 +110,14 @@ drop policy if exists "reads mark" on public.message_reads;
 create policy "reads mark" on public.message_reads for insert to authenticated
   with check (public.is_approved() and user_id = auth.uid());
 
+-- Let logged-in users reach the tables (the rules above still decide what they see).
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on public.profiles to authenticated;
+grant select, insert on public.messages to authenticated;
+grant select, insert on public.message_reads to authenticated;
+grant execute on function public.is_approved() to authenticated;
+grant execute on function public.is_admin() to authenticated;
+
 -- Live updates ----------------------------------------------------------------
 do $$ begin
   alter publication supabase_realtime add table public.messages;
