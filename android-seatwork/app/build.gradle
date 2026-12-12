@@ -1,0 +1,14 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'com.jaimaa.seatwork'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'com.jaimaa.seatwork'
+        minSdk 29
+        targetSdk 34
+        versionCode 4
+        versionName '2.0'
+    }
+    buildTypes { release { minifyEnabled false } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}

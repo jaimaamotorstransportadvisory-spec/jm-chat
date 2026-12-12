@@ -30,6 +30,7 @@
   const urlCache = new Map();
   const readSent = new Set(JSON.parse(localStorage.getItem("jm_read") || "[]"));
   const inFrame = window.parent !== window;
+  const inApp = !!window.JMApp;
 
   // ---------- helpers ----------
   const show = id => {
@@ -162,6 +163,7 @@
     flushOutbox();
     askNotifyOnce();
     if (inFrame) parent.postMessage({ type: "jmReady" }, "*");
+    window.jmCheckShare();
   }
 
   function subscribe() {
@@ -345,7 +347,7 @@
       e.preventDefault();
       const u = await signedUrl(card.dataset.path);
       if (!u) { toast("Could not open file. Check internet."); return; }
-      if (inFrame) parent.postMessage({ type: "jmOpenUrl", url: u }, "*"); else window.open(u, "_blank");
+      if (window.JMApp) JMApp.openUrl(u); else if (inFrame) parent.postMessage({ type: "jmOpenUrl", url: u }, "*"); else window.open(u, "_blank");
     }
   };
   $("viewer").onclick = () => $("viewer").classList.add("hidden");
@@ -566,7 +568,7 @@
   $("btn-install").onclick = $("btn-install2").onclick = () => show("install");
   $("install-back").onclick = () => { show("home"); renderHome(); };
   $("install-now").onclick = async () => { if (installEvt) { installEvt.prompt(); installEvt = null; $("install-now").classList.add("hidden"); } };
-  if (inFrame) { $("btn-install").classList.add("hidden"); $("btn-install2").classList.add("hidden"); }
+  if (inFrame || inApp) { $("btn-install").classList.add("hidden"); $("btn-install2").classList.add("hidden"); }
 
   // ---------- notifications ----------
   function askNotifyOnce() {
@@ -595,10 +597,8 @@
 
   // ---------- share from SEAT WORK ----------
   // SEAT WORK sends {type:'jmShare', name, base64, mime, text} with postMessage.
-  addEventListener("message", e => {
-    const okOrigin = /(^https:\/\/[\w.-]+\.googleusercontent\.com$)|(^https:\/\/script\.google\.com$)/.test(e.origin);
-    const d = e.data;
-    if (!okOrigin || !d || d.type !== "jmShare" || !d.base64) return;
+  function handleShare(d) {
+    if (!d || d.type !== "jmShare" || !d.base64) return;
     try {
       const bin = atob(d.base64), arr = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
@@ -606,10 +606,24 @@
       pendingShare = { file, text: d.text || "" };
       $("share-text").textContent = `📎 ${file.name}: kis chat mein bhejna hai? Neeche chuno.`;
       $("share-bar").classList.remove("hidden");
-      current = null; show(me && me.approved ? "home" : $("auth").classList.contains("hidden") ? "pending" : "auth");
-      if (me) renderHome();
+      if (me && me.approved) { current = null; show("home"); renderHome(); }
     } catch (err) { toast("Could not read file from SEAT WORK"); }
+  }
+  addEventListener("message", e => {
+    const okOrigin = /(^https:\/\/[\w.-]+\.googleusercontent\.com$)|(^https:\/\/script\.google\.com$)/.test(e.origin) || e.origin === location.origin;
+    if (okOrigin) handleShare(e.data);
   });
+  // Inside the SEAT WORK Android app (window.JMApp).
+  window.jmCheckShare = () => {
+    if (!window.JMApp || !me || !me.approved) return;
+    try { const s = JMApp.takeShare(); if (s) handleShare(JSON.parse(s)); } catch (err) { /* ignore */ }
+  };
+  window.jmBack = () => {
+    if (!$("chat").classList.contains("hidden") || !$("staff").classList.contains("hidden") || !$("newgroup").classList.contains("hidden") || !$("install").classList.contains("hidden")) {
+      current = null; show("home"); renderHome(); return true;
+    }
+    return false;
+  };
   $("share-cancel").onclick = () => { pendingShare = null; $("share-bar").classList.add("hidden"); };
 
   // ---------- boot ----------
