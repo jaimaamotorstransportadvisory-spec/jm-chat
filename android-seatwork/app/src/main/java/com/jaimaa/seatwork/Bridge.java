@@ -13,7 +13,9 @@ public class Bridge {
     public Bridge(MainActivity a) { this.a = a; }
 
     @JavascriptInterface public boolean isApp() { return true; }
-    @JavascriptInterface public int version() { return 4; }
+    @JavascriptInterface public int version() { return Updater.myVersion(a); }
+    /** SEAT WORK page can offer a "Check for update" button. */
+    @JavascriptInterface public void checkUpdate() { a.runOnUiThread(() -> a.updater.check(false)); }
 
     @JavascriptInterface public void openChallan(String veh) {
         Intent i = new Intent(a, ChallanActivity.class);

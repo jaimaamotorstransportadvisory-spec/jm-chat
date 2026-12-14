@@ -19,6 +19,7 @@ public class MainActivity extends Activity {
     public static final String HOME = "https://script.google.com/macros/s/AKfycbyl2EYqP4vd2cgv4f_q_-VP544xBSb9cBWWSSScq_2J9b3CgpmUiR1-ZmsjcB6Ku2E/exec";
     public WebView wv;
     private WebHelper helper;
+    public Updater updater;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -38,6 +39,8 @@ public class MainActivity extends Activity {
         wv.addJavascriptInterface(new Bridge(this), "Android");
         setContentView(wv);
         wv.loadUrl(HOME);
+        updater = new Updater(this);
+        updater.check(true);
     }
 
     @Override
