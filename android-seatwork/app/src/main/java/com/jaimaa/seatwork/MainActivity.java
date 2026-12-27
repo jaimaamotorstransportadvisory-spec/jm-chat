@@ -87,6 +87,10 @@ public class MainActivity extends Activity {
             }
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(i);
-        } catch (Exception ignored) { }
+            Analytics.capture("pdf_exported", "action", share ? "share" : "open");
+        } catch (Exception e) {
+            Analytics.capture("pdf_export_failed", "action", share ? "share" : "open", "error_type", e.getClass().getSimpleName());
+            AppLog.error("pdf export failed", "action", share ? "share" : "open", "error_type", e.getClass().getSimpleName());
+        }
     }
 }

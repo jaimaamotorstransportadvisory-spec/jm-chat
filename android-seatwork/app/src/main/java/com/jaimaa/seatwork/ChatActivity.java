@@ -48,7 +48,12 @@ public class ChatActivity extends Activity {
         @JavascriptInterface public void openUrl(String url) { WebHelper.openExternal(ChatActivity.this, url); }
         @JavascriptInterface public void close() { runOnUiThread(ChatActivity.this::finish); }
         /** Chat calls this when it is logged in and ready; returns the waiting share once. */
-        @JavascriptInterface public String takeShare() { String s = pendingShare; pendingShare = null; return s == null ? "" : s; }
+        @JavascriptInterface public String takeShare() {
+            String s = pendingShare;
+            pendingShare = null;
+            if (s != null) Analytics.capture("vehicle_share_delivered");
+            return s == null ? "" : s;
+        }
         @JavascriptInterface public int version() { return 1; }
     }
 
