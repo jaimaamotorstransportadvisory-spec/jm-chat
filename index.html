@@ -13,6 +13,7 @@
   <meta name="apple-mobile-web-app-title" content="JM Chat">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="stylesheet" href="style.css?v=5">
+  <style>.pick-list{display:flex;flex-direction:column;gap:8px;margin:12px 0}.pick-list button{padding:12px;font-size:16px;text-align:left;border-radius:10px;border:1px solid #ccc;background:#fff}</style>
 </head>
 <body>
   <!-- Login / sign up -->
@@ -20,7 +21,10 @@
     <div class="auth-card">
       <img src="icons/icon-192.png" alt="" class="auth-logo">
       <h1>JM Team Chat</h1>
-      <p class="muted">Jai Maa Motors staff only</p>
+      <p class="muted">Apna naam chuno aur chat kholo</p>
+      <div id="pick-list" class="pick-list"><p class="muted">Naam load ho rahe hain…</p></div>
+      <button id="pick-more" class="link" type="button">Naya staff / mobile-password se login</button>
+      <div id="auth-more" class="hidden">
       <div class="tabs">
         <button id="tab-login" class="tab active" type="button">Login</button>
         <button id="tab-signup" class="tab" type="button">New staff</button>
@@ -38,6 +42,7 @@
         <button id="auth-submit" class="primary" type="submit">Login</button>
         <p id="auth-msg" class="msg"></p>
       </form>
+      </div>
     </div>
   </section>
 
@@ -149,6 +154,6 @@
   <script src="vendor/supabase.js"></script>
   <script src="config.js?v=5"></script>
   <script src="calls.js?v=5"></script>
-  <script src="app.js?v=5"></script>
+  <script src="app.js?v=6"></script>
 </body>
 </html>

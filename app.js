@@ -63,6 +63,22 @@
   const isTagged = m => me && (m.mentions || []).includes(me.id);
   const unreadOf = id => list(id).filter(m => !m._tmp && m.sender_id !== me.id && !readSent.has(m.id));
 
+  // ---------- OPEN MODE: bina password, sirf naam chuno ----------
+  const OPEN_KEY = "jm_open_me";
+  async function renderPicker() {
+    const box = $("pick-list");
+    const { data, error } = await sb.from("profiles").select("id,name,phone,role,approved").eq("approved", true).order("name");
+    if (error || !data || !data.length) { box.innerHTML = '<p class="muted">Naam nahi mile. Neeche wale button se login karo.</p>'; return; }
+    box.innerHTML = data.map(p => `<button type="button" data-id="${p.id}">👤 ${esc(p.name)}${p.role === "admin" ? " (Owner)" : ""}</button>`).join("");
+  }
+  $("pick-list").onclick = e => {
+    const b = e.target.closest("button[data-id]"); if (!b) return;
+    localStorage.setItem(OPEN_KEY, b.dataset.id);
+    afterLogin();
+  };
+  $("pick-more").onclick = () => $("auth-more").classList.toggle("hidden");
+  function showAuth() { show("auth"); renderPicker(); }
+
   // ---------- auth screen ----------
   let mode = "login";
   function setMode(m) {
@@ -107,23 +123,26 @@
     if (channel) sb.removeChannel(channel);
     await sb.auth.signOut();
     localStorage.removeItem("jm_cache");
-    me = null; show("auth");
+    localStorage.removeItem(OPEN_KEY);
+    me = null; showAuth();
   };
   $("pending-refresh").onclick = () => afterLogin();
 
   async function afterLogin() {
     const { data: { session } } = await sb.auth.getSession();
-    if (!session) { show("auth"); return; }
-    const { data, error } = await sb.from("profiles").select("*").eq("id", session.user.id).maybeSingle();
+    const openId = localStorage.getItem(OPEN_KEY);
+    if (!session && !openId) { showAuth(); return; }
+    const { data, error } = await sb.from("profiles").select("*").eq("id", session ? session.user.id : openId).maybeSingle();
     if (error) {
       const cache = JSON.parse(localStorage.getItem("jm_cache") || "null");
       if (cache && cache.me) {
         me = cache.me; people = new Map(cache.people.map(p => [p.id, p])); rooms = new Map(cache.rooms.map(r => [r.id, r]));
         msgs = new Map(Object.entries(cache.msgs)); show("home"); renderHome(); setOnline(false); return;
       }
-      show("auth"); $("auth-msg").textContent = "Cannot connect. Check internet."; return;
+      showAuth(); $("auth-msg").textContent = "Cannot connect. Check internet."; return;
     }
-    if (!data) { await sb.auth.signOut(); show("auth"); setMode("signup"); $("auth-msg").textContent = "Account not complete. Please sign up again with your name."; return; }
+    if (!data && !session) { localStorage.removeItem(OPEN_KEY); showAuth(); return; }
+    if (!data) { await sb.auth.signOut(); showAuth(); setMode("signup"); $("auth-msg").textContent = "Account not complete. Please sign up again with your name."; return; }
     me = data;
     if (!me.approved) { show("pending"); return; }
     await start();
@@ -656,6 +675,6 @@
   if ("serviceWorker" in navigator && !inFrame) navigator.serviceWorker.register("sw.js").catch(() => {});
   if (!navigator.onLine) $("offline-bar").classList.remove("hidden");
   setMode("login");
-  sb.auth.onAuthStateChange(evt => { if (evt === "SIGNED_OUT") show("auth"); });
+  sb.auth.onAuthStateChange(evt => { if (evt === "SIGNED_OUT" && !localStorage.getItem(OPEN_KEY)) showAuth(); });
   afterLogin();
 })();
