@@ -66,10 +66,13 @@ public class ChallanActivity extends Activity {
             bm.compress(Bitmap.CompressFormat.JPEG, 60, bos);
             shot = Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP);
         } catch (Throwable ignored) { }
+        boolean saved = false;
         try {
             String out = "{\"data\":" + json + ",\"shot\":\"" + shot + "\"}";
             Files.write(new File(getFilesDir(), "challan.json").toPath(), out.getBytes(StandardCharsets.UTF_8));
+            saved = true;
         } catch (Throwable ignored) { }
+        Analytics.capture("challan_captured", "saved", saved, "has_screenshot", !shot.isEmpty());
         finish();
     }
 }

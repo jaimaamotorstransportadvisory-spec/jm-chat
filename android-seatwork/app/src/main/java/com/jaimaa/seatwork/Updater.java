@@ -58,11 +58,14 @@ public class Updater {
                 String name = j.optString("versionName", "");
                 String url = j.getString("url");
                 String notes = j.optString("notes", "");
+                AppLog.info("update check completed", "update_available", latest > myVersion(a),
+                        "latest_version_code", latest, "quiet", quiet);
                 a.runOnUiThread(() -> {
                     if (latest > myVersion(a)) ask(name, url, notes);
                     else if (!quiet) Toast.makeText(a, "SEAT WORK latest hai", Toast.LENGTH_SHORT).show();
                 });
             } catch (Exception e) {
+                AppLog.warn("update check failed", "error_type", e.getClass().getSimpleName(), "quiet", quiet);
                 if (!quiet) a.runOnUiThread(() -> Toast.makeText(a, "Update check nahi ho paya. Net check karo.", Toast.LENGTH_SHORT).show());
             }
         }).start();
@@ -73,9 +76,15 @@ public class Updater {
         new AlertDialog.Builder(a)
             .setTitle("Naya update: SEAT WORK " + name)
             .setMessage((notes.isEmpty() ? "" : notes + "\n\n") + "Abhi update karein? Data safe rahega.")
-            .setPositiveButton("Update karo", (d, w) -> download(name, url))
-            .setNegativeButton("Baad mein", null)
+            .setPositiveButton("Update karo", (d, w) -> {
+                Analytics.capture("app_update_accepted", "latest_version", name,
+                        "install_permission_granted", a.getPackageManager().canRequestPackageInstalls());
+                download(name, url);
+            })
+            .setNegativeButton("Baad mein", (d, w) -> Analytics.capture("app_update_dismissed", "latest_version", name))
+            .setOnCancelListener(d -> Analytics.capture("app_update_dismissed", "latest_version", name))
             .show();
+        Analytics.capture("app_update_prompted", "latest_version", name, "current_version_code", myVersion(a));
     }
 
     private void download(String name, String url) {
@@ -98,7 +107,13 @@ public class Updater {
                 if (i.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -2) != downloadId) return;
                 try { a.unregisterReceiver(this); } catch (Exception ignored) { }
                 Uri apk = dm.getUriForDownloadedFile(downloadId);
-                if (apk == null) { Toast.makeText(a, "Download fail hua. Dobara try karo.", Toast.LENGTH_LONG).show(); return; }
+                if (apk == null) {
+                    Analytics.capture("app_update_download_failed", "latest_version", name);
+                    AppLog.error("update download failed", "latest_version", name);
+                    Toast.makeText(a, "Download fail hua. Dobara try karo.", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                Analytics.capture("app_update_downloaded", "latest_version", name);
                 Intent inst = new Intent(Intent.ACTION_VIEW);
                 inst.setDataAndType(apk, "application/vnd.android.package-archive");
                 inst.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);

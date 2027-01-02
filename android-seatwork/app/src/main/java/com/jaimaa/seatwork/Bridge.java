@@ -21,6 +21,7 @@ public class Bridge {
         Intent i = new Intent(a, ChallanActivity.class);
         i.putExtra("veh", veh);
         a.startActivity(i);
+        Analytics.capture("challan_lookup_opened", "vehicle_prefilled", veh != null && veh.length() > 0);
     }
 
     @JavascriptInterface public void openPdf(String b64, String name) { a.handlePdf(b64, name, false); }
@@ -32,6 +33,7 @@ public class Bridge {
         Intent i = new Intent(a, ChatActivity.class);
         if (share != null && share.length() > 0) ChatActivity.pendingShare = share;
         a.startActivity(i);
+        Analytics.capture("chat_opened", "has_share", share != null && share.length() > 0);
     }
 
     @JavascriptInterface public String takeChallanResult() {

@@ -78,6 +78,8 @@ public class WebHelper extends WebChromeClient {
             }
         }
         cb.onReceiveValue(out);
+        if (out != null) Analytics.capture("file_attached", "source", camUri != null ? "camera" : "picker",
+                "file_count", out.length, "screen", a.getClass().getSimpleName());
         cb = null;
         camUri = null;
     }
@@ -105,6 +107,10 @@ public class WebHelper extends WebChromeClient {
             if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(res) && a.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) ok.add(res);
         }
         if (ok.isEmpty()) pendingReq.deny(); else pendingReq.grant(ok.toArray(new String[0]));
+        Analytics.capture("media_permission_responded", "granted", !ok.isEmpty(),
+                "microphone_granted", ok.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE),
+                "camera_granted", ok.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE),
+                "screen", a.getClass().getSimpleName());
         pendingReq = null;
     }
 
@@ -113,6 +119,8 @@ public class WebHelper extends WebChromeClient {
             Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             a.startActivity(i);
+            // Scheme only: the full URL can carry phone numbers or other personal data.
+            Analytics.capture("external_link_opened", "url_scheme", String.valueOf(i.getData().getScheme()));
         } catch (Throwable ignored) { }
     }
 }
